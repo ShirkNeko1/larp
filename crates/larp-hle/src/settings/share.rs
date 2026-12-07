@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use larp_game::settings::{SETTINGS, When};
+use larp_game::settings::{SETTINGS, Target, When};
 
 use crate::modules::gameinput::mouse::{self, AutoCenterMode, ControlsImport, Profile};
 
@@ -81,10 +81,12 @@ fn not_kept(key: &str) -> bool {
     matches!(key, "graphics_preset" | "panel_shown")
 }
 
-/// What the F10 menu has now, as entries, every excluded key left out.
+/// What the F10 menu has now, as entries, every excluded key left out. A
+/// World option is kept in the file alone, never shared: another player's
+/// game is not to be put under a cheat by an import.
 pub(super) fn snapshot(s: &State) -> Vec<Entry> {
     let mut out = Vec::new();
-    for o in &s.opts {
+    for o in s.opts.iter().filter(|o| o.def.target.kept() && !matches!(o.def.target, Target::World(_))) {
         let text = o.wanted.map_or("default", |i| o.def.choices[i].text);
         out.push(entry(SETTINGS_SECTION, o.def.key, text));
     }
