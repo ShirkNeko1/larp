@@ -1064,6 +1064,7 @@ extern "system" fn ingame_ticking(state: usize) -> usize {
     // SAFETY: the function as it was; its caller passes the state alone.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
     larp_hle::reflex::tick_begin();
+    larp_hle::world::tick();
     let result = original(state);
     larp_hle::reflex::tick_end();
     result
@@ -2247,6 +2248,24 @@ extern "C" fn first_person_select() {
         selecting = sym first_person_selecting,
         original = sym FIRST_PERSON_SELECT,
     )
+}
+
+/// Finds the script natives the weather option calls (`larp_hle::world`)
+/// in the image at `base`, if it is a build we have them for; they are
+/// called from the in-game tick's hook (`ingame_ticking`).
+pub fn world(blake3_hex: &str, base: usize) {
+    if !larp_hle::world::enabled() {
+        return;
+    }
+    let Some(n) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.world.as_ref()) else {
+        tracing::warn!("world: no natives for this build: the weather option does nothing");
+        return;
+    };
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`.
+    unsafe { larp_hle::world::install(base, n) };
+    if larp_hle::world::available() {
+        tracing::debug!("world: weather natives found (set at title+{:#x})", n.set_weather_type.rva);
+    }
 }
 
 /// Detours the title's camera selector in the image at `base`, if it is a
