@@ -95,10 +95,17 @@ const ABOUT_ROWS: usize = 2;
 /// Rows of when its change takes effect.
 const EFFECT_ROWS: usize = 2;
 
-const PAGE_COUNT: usize = 3;
+const PAGE_COUNT: usize = 4;
 const TAB_PICTURE: usize = 0;
 const TAB_CONTROLS: usize = 1;
 const TAB_UNTESTED: usize = 2;
+const TAB_WORLD: usize = 3;
+
+/// The pages shown: the World page last, only when it is wanted
+/// (`crate::world::enabled`).
+fn page_count() -> usize {
+    if crate::world::enabled() { PAGE_COUNT } else { TAB_WORLD }
+}
 
 /// Look sensitivity multiplier presets offered in `F10 -> Controls`.
 const SENS_STEPS: &[f32] = &[
@@ -259,6 +266,7 @@ fn on_page(s: &State, page: usize) -> Vec<usize> {
     let target = match page {
         TAB_PICTURE => Page::Picture,
         TAB_UNTESTED => Page::Untested,
+        TAB_WORLD => Page::World,
         _ => return Vec::new(),
     };
     let mut list: Vec<usize> = (0..s.opts.len())
@@ -612,9 +620,9 @@ fn act_on(s: &mut State, act: u32) {
     } else if act & DOWN != 0 {
         s.menu.cursor[page] = (at + 1) % list.len();
     } else if act & (LEFT | PREV_PAGE) != 0 {
-        s.menu.page = (page + PAGE_COUNT - 1) % PAGE_COUNT;
+        s.menu.page = (page + page_count() - 1) % page_count();
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
-        s.menu.page = (page + 1) % PAGE_COUNT;
+        s.menu.page = (page + 1) % page_count();
     } else if act & CONFIRM != 0 && !special(o) {
         match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
             Some(var) => {
@@ -837,9 +845,9 @@ fn act_on_controls(s: &mut State, act: u32) {
     } else if act & DOWN != 0 {
         s.menu.cursor[TAB_CONTROLS] = (at + 1) % rows.len();
     } else if act & (LEFT | PREV_PAGE) != 0 {
-        s.menu.page = (TAB_CONTROLS + PAGE_COUNT - 1) % PAGE_COUNT;
+        s.menu.page = (TAB_CONTROLS + page_count() - 1) % page_count();
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
-        s.menu.page = (TAB_CONTROLS + 1) % PAGE_COUNT;
+        s.menu.page = (TAB_CONTROLS + 1) % page_count();
     } else if act & CONFIRM != 0 {
         match cur {
             ControlRow::Enabled if mouse::controls_mode() == mouse::ControlsMode::Pad => {
@@ -872,16 +880,26 @@ fn act_on_controls(s: &mut State, act: u32) {
 /// once, and given to the title at once or at the next start.
 pub(super) fn change(s: &mut State, o: usize, to: Pick) {
     let opt = &mut s.opts[o];
-    if opt.wanted == to {
+    // A World choice is taken again when picked again: an action acts again,
+    // and a switch the game may have undone is put back (the same value is
+    // written).
+    if opt.wanted == to && opt.def.target.kept() && !matches!(opt.def.target, Target::World(_)) {
         return;
     }
     let (was, def) = (opt.text(opt.wanted), opt.def);
     opt.wanted = to;
-    let text = to.map_or("default", |i| def.choices[i].text);
-    s.file.set(def.key, text, def.page);
-    let saved = match save(&s.path, &s.file.text()) {
-        Ok(()) => format!("written to {}", s.path.display()),
-        Err(e) => format!("not written to {} ({e})", s.path.display()),
+    let saved = if def.target.kept() {
+        let text = to.map_or("default", |i| def.choices[i].text);
+        s.file.set(def.key, text, def.page);
+        match save(&s.path, &s.file.text()) {
+            Ok(()) => match def.target {
+                Target::World(_) => format!("written to {}, put back at each start", s.path.display()),
+                _ => format!("written to {}", s.path.display()),
+            },
+            Err(e) => format!("not written to {} ({e})", s.path.display()),
+        }
+    } else {
+        "for this session, not saved".to_owned()
     };
     let opt = &mut s.opts[o];
     let when = match opt.when(s.live) {
@@ -1001,15 +1019,18 @@ pub(super) fn setting_about(def: &larp_game::settings::Setting) -> &str {
 
 /// The tabs' names, as message keys. The Controls tab shares its name with
 /// the new look's (`look.tab.controls`), which every locale translates.
-const PAGE_NAMES: [&str; 3] = [
+/// The World page comes last and is only shown when it is wanted.
+const PAGE_NAMES: [&str; 4] = [
     "menu.page.picture",
     "look.tab.controls",
     "menu.page.untested",
+    "menu.page.world",
 ];
 
 fn title_row(page: usize) -> Row {
     let mut title = vec![span(1, larp_core::i18n::text("menu.title"), Tone::Heading)];
-    let page_names = PAGE_NAMES.map(larp_core::i18n::text);
+    let names = PAGE_NAMES.map(larp_core::i18n::text);
+    let page_names = &names[..page_count()];
     let tabs_width: u16 = page_names
         .iter()
         .map(|name| larp_core::i18n::display_width(name) as u16 + 4)
@@ -1256,6 +1277,7 @@ fn show_classic(s: &State) {
     rows.push(title_row(page));
     let about_page = match page {
         TAB_PICTURE => larp_core::i18n::text("menu.page_about.picture"),
+        TAB_WORLD => larp_core::i18n::text("menu.page_about.world"),
         _ => larp_core::i18n::text("menu.page_about.untested"),
     };
     rows.push(row(
