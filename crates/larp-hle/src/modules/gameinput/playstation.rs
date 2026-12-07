@@ -1020,7 +1020,7 @@ pub(super) fn release_report(
 }
 
 #[cfg(windows)]
-pub(super) use host::{hid_paths, pads, rumble, stop_rumble};
+pub(super) use host::{hid_paths, pads_into, rumble, stop_rumble};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -1199,10 +1199,15 @@ mod host {
     /// and a log line each time) while that pad stays open.
     static TWINS: Mutex<Vec<(Vec<u16>, [u8; 6])>> = Mutex::new(Vec::new());
 
-    /// The open pads' latest states with their connection ids, oldest
+    fn fill_states(pads: &[Pad], out: &mut Vec<(u64, PadState)>) {
+        out.clear();
+        out.extend(pads.iter().filter_map(|pad| Some((pad.id, pad.state?))));
+    }
+
+    /// Fills `out` with the open pads' latest states and connection ids, oldest
     /// connection first, without the pads that are silent or yet to report;
     /// the first call starts looking for them.
-    pub(in super::super) fn pads() -> Vec<(u64, PadState)> {
+    pub(in super::super) fn pads_into(out: &mut Vec<(u64, PadState)>) {
         static STARTED: LazyLock<()> = LazyLock::new(|| {
             std::thread::spawn(|| {
                 while !RELEASING.load(Ordering::Acquire) {
@@ -1212,13 +1217,11 @@ mod host {
             });
         });
         LazyLock::force(&STARTED);
-        lock()
-            .iter()
-            .filter_map(|pad| Some((pad.id, pad.state?)))
-            .collect()
+        let pads = lock();
+        fill_states(&pads, out)
     }
 
-    /// Asks pad `id` (a connection id from [`pads`]) to run its motors at
+    /// Asks pad `id` (a connection id from [`pads_into`]) to run its motors at
     /// these speeds; its reader sends them with the next report. A pad that
     /// went away is ignored.
     pub(in super::super) fn rumble(id: u64, low: u16, high: u16) {
@@ -1303,6 +1306,35 @@ mod host {
         });
         CONNECTED_NOW.store(true, Ordering::Release);
         sync_active_hooks();
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn fill_states_reuses_capacity_and_skips_silent_pads() {
+        let state = PadState {
+            buttons: 0x4,
+            ..Default::default()
+        };
+        let pad = |id, state| Pad {
+            id,
+            handle: 0,
+            path: Vec::new(),
+            mac: None,
+            state,
+            rumble: (0, 0),
+            releasing: false,
+        };
+        let pads = [pad(1, Some(state)), pad(2, None)];
+        let mut out = Vec::with_capacity(2);
+        out.push((99, PadState::default()));
+        let pointer = out.as_ptr();
+        let capacity = out.capacity();
+
+        fill_states(&pads, &mut out);
+
+        assert_eq!(out, [(1, state)]);
+        assert_eq!(out.capacity(), capacity);
+        assert_eq!(out.as_ptr(), pointer);
     }
 
     /// Windows sizes each report buffer for its top-level HID collection.
@@ -2379,6 +2411,13 @@ mod tests {
 
         let ds4 = release_report(Sony::DualShock4, false, 32, false);
         assert_eq!(&ds4[..6], &[0x05, 0x01, 0x00, 0x00, 0x00, 0x00]);
+    }
+
+    #[cfg(windows)]
+    fn pads() -> Vec<(u64, PadState)> {
+        let mut out = Vec::new();
+        pads_into(&mut out);
+        out
     }
 
     /// With a pad connected: sends the fixed test effect (feedback on the
