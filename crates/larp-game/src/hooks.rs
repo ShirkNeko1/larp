@@ -1342,6 +1342,7 @@ pub struct Hooks {
     pub audio_mix_unlock: Option<AudioMixUnlock>,
     pub spatial_audio_init: Option<SpatialAudioInit>,
     pub first_person: Option<FirstPerson>,
+    pub world: Option<WorldNatives>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
     /// the transient pool's allocator for it: the deferred uploads
@@ -2076,7 +2077,141 @@ const HOOKS: &[Hooks] = &[Hooks {
         view_state: 0x507_3C20,
         view_mode_at: 0x98,
     }),
+    world: Some(WorldNatives {
+        set_weather_type: Native { rva: 0x3E9_20D0, hash: 0x01F6_A4A5_A6E8_B0E5 },
+        clear_override_weather: Native { rva: 0x3E8_30B0, hash: 0x9001_C33C_7F5C_670E },
+        clear_weather_type_persist: Native { rva: 0x3E8_3470, hash: 0xECE1_B516_27A2_01A3 },
+        set_weather_type_frozen: Native { rva: 0x3E9_1FC0, hash: 0x247E_EB50_28B5_3208 },
+        set_clock_time: Native { rva: 0x3CD_69A0, hash: 0x04D2_1127_C5AD_3A60 },
+        get_clock_hours: Native { rva: 0x3CD_0E10, hash: 0x3D4E_6E66_37D3_0DF7 },
+        get_clock_minutes: Native { rva: 0x3CD_0E60, hash: 0x47DC_2440_B1E9_DDCE },
+        pause_clock: Native { rva: 0x3CD_53C0, hash: 0x6D40_C881_B2E5_A6F3 },
+        player_ped_id: Native { rva: 0x450_4480, hash: 0x6471_F11F_F69D_8A77 },
+        get_players_last_vehicle: Native { rva: 0x450_1530, hash: 0xF4F4_E615_D069_188D },
+        set_vehicle_fixed: Native { rva: 0x4A9_3300, hash: 0x562E_51A9_867E_ED7D },
+        set_vehicle_dirt_level: Native { rva: 0x4A9_2AA0, hash: 0x116E_A2F5_8A73_CB9F },
+        place_entity_on_ground_properly: Native { rva: 0x3C0_FBB0, hash: 0x6188_D2D6_6A78_6EC4 },
+        set_entity_invincible: Native { rva: 0x3C1_4370, hash: 0x3BD9_0347_5A3C_78C9 },
+        set_ped_can_ragdoll: Native { rva: 0x4BD_83B0, hash: 0xA95A_B1D5_4ED7_C88F },
+        set_ped_infinite_ammo_clip: Native { rva: 0x4A9_0C30, hash: 0x4943_58BE_0455_E1F9 },
+        clear_player_wanted_level: Native { rva: 0x3E8_3400, hash: 0x6D73_8559_B1B4_6693 },
+        get_entity_coords: Native { rva: 0x3C0_9D00, hash: 0x6C66_0BB2_5792_A0F9 },
+        get_closest_vehicle: Native { rva: 0x4A8_24C0, hash: 0xC9BA_E7E4_AD0B_A2FC },
+        set_vehicle_doors_locked: Native { rva: 0x4A9_2FE0, hash: 0xF8A2_AA26_6908_7595 },
+        set_vehicle_doors_locked_for_ped: Native { rva: 0x4A9_2F30, hash: 0x88EA_2F09_E464_074E },
+        set_vehicle_influences_wanted_level: Native { rva: 0x4A9_3970, hash: 0x02AF_E25D_3E7B_D0BF },
+        set_vehicle_is_stolen: Native { rva: 0x4A9_3AF0, hash: 0x200D_A365_93CD_037E },
+        set_vehicle_tyres_can_burst: Native { rva: 0x4A9_4D40, hash: 0xCAEF_901A_142F_5B16 },
+        set_petrol_level_fraction: Native { rva: 0x4A9_0D90, hash: 0x27AF_2B2C_B362_AC7B },
+        set_nitrous_level: Native { rva: 0x4A9_07B0, hash: 0xF860_8BD9_6BB7_A1E7 },
+        set_vehicle_forward_speed: Native { rva: 0x4A9_33C0, hash: 0x60ED_0918_0606_D50B },
+        set_ped_can_be_knocked_off_vehicle: Native { rva: 0x4BF_8DA0, hash: 0xE4B8_83B7_859A_CA96 },
+        refill_ammo_in_current_ped_weapon: Native { rva: 0x4A8_CA20, hash: 0x543F_AA0B_F5D5_4848 },
+        set_stamina_depletion_multiplier: Native { rva: 0x4BD_B850, hash: 0x7A27_6DB4_10A5_C2DD },
+        set_player_wanted_level: Native { rva: 0x3E9_1DB0, hash: 0x88C9_7E5E_37D8_2C5F },
+        set_time_scale: Native { rva: 0x3E9_1720, hash: 0xAF7A_B7A9_697D_509F },
+        get_max_wanted_level: Native { rva: 0x3E8_6760, hash: 0x1D48_67B5_2FB3_052E },
+        set_max_wanted_level: Native { rva: 0x3E9_0B70, hash: 0x11DC_91E6_D75B_42D3 },
+        set_police_ignore_player: Native { rva: 0x3E9_0FF0, hash: 0x3CDC_5451_252F_7504 },
+        set_wanted_suppressed: Native { rva: 0x3E9_1E30, hash: 0xBD98_CF67_6638_B3A1 },
+        // push rsi; sub rsp, 7E0h.
+        vehicle_spawn: Function { rva: 0x301_1D30, entry: &[0x56, 0x48, 0x81, 0xEC, 0xE0, 0x07, 0x00, 0x00], rip_relative: &[] },
+        // push rsi, rdi, rbx; sub rsp, 20h.
+        health_cheat: Function { rva: 0x301_19E0, entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20], rip_relative: &[] },
+    }),
 }];
+
+/// A script native's handler: where it is, and the native's hash, which
+/// the handler's own error path writes (`mov rcx, imm64`) and which is
+/// looked for in its first bytes before it is called.
+#[derive(Debug, Clone, Copy)]
+pub struct Native {
+    pub rva: usize,
+    pub hash: u64,
+}
+
+/// What the World page calls (`larp_hle::world`), nothing detoured.
+///
+/// A native's handler is `handler(context)`: the context's +0 the
+/// arguments (8-byte cells), +8 where a result goes, +0x10 a count (below 0
+/// the handler only writes its hash to the first cell). An entity (a ped,
+/// a vehicle) is a reference of two cells, as PLAYER_PED_ID gives it. Each
+/// handler takes the title's lock of the natives (title+0xAAD44E0,
+/// recursive by the thread's id in the image's TLS) around its work and
+/// reads nothing of a script thread: called from the title's update thread
+/// (`frame_game_state_ingame_tick_q`), as its scripts call them.
+///
+/// The arguments, as the handlers read them: SET_WEATHER_TYPE (u32 hash,
+/// bool, bool, bool, f32 seconds, bool, bool); _SET_WEATHER_TYPE_FROZEN,
+/// PAUSE_CLOCK (bool); SET_CLOCK_TIME (i32 h, m, s, bool); GET_CLOCK_HOURS,
+/// GET_CLOCK_MINUTES (-> i32); PLAYER_PED_ID, GET_PLAYERS_LAST_VEHICLE (->
+/// entity); SET_VEHICLE_FIXED, CLEAR_PLAYER_WANTED_LEVEL (entity);
+/// SET_VEHICLE_DIRT_LEVEL (entity, f32); PLACE_ENTITY_ON_GROUND_PROPERLY,
+/// SET_ENTITY_INVINCIBLE, SET_PED_CAN_RAGDOLL, _SET_PED_INFINITE_AMMO_CLIP
+/// (entity, bool); GET_ENTITY_COORDS (entity, bool -> a place, four f32
+/// in two cells); GET_CLOSEST_VEHICLE (a place, f32 radius, u64 model, i32
+/// flags -> entity); SET_VEHICLE_DOORS_LOCKED (entity, i32 status: 1
+/// unlocked); _SET_VEHICLE_DOORS_LOCKED_FOR_PED (entity, entity, bool);
+/// SET_VEHICLE_INFLUENCES_WANTED_LEVEL, SET_VEHICLE_IS_STOLEN,
+/// SET_VEHICLE_TYRES_CAN_BURST (entity, bool); _SET_PETROL_LEVEL_FRACTION,
+/// _SET_NITROUS_LEVEL, _SET_STAMINA_DEPLETION_MULTIPLIER (entity, f32);
+/// SET_VEHICLE_FORWARD_SPEED (entity, f32 m/s, bool);
+/// SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE, SET_PLAYER_WANTED_LEVEL (entity,
+/// i32); _REFILL_AMMO_IN_CURRENT_PED_WEAPON (entity -> bool);
+/// SET_TIME_SCALE (f32); GET_MAX_WANTED_LEVEL (-> i32);
+/// SET_MAX_WANTED_LEVEL (i32, at most 6); SET_POLICE_IGNORE_PLAYER
+/// (entity, bool); _SET_WANTED_SUPPRESSED (bool).
+/// SET_VEHICLE_DOORS_LOCKED_FOR_ALL_PLAYERS and _REMOVE_COP_BLIP_FROM_PED
+/// do nothing in this build (their handlers only lock and unlock).
+#[derive(Debug, Clone, Copy)]
+pub struct WorldNatives {
+    pub set_weather_type: Native,
+    pub clear_override_weather: Native,
+    pub clear_weather_type_persist: Native,
+    pub set_weather_type_frozen: Native,
+    pub set_clock_time: Native,
+    pub get_clock_hours: Native,
+    pub get_clock_minutes: Native,
+    pub pause_clock: Native,
+    pub player_ped_id: Native,
+    pub get_players_last_vehicle: Native,
+    pub set_vehicle_fixed: Native,
+    pub set_vehicle_dirt_level: Native,
+    pub place_entity_on_ground_properly: Native,
+    pub set_entity_invincible: Native,
+    pub set_ped_can_ragdoll: Native,
+    pub set_ped_infinite_ammo_clip: Native,
+    pub clear_player_wanted_level: Native,
+    pub get_entity_coords: Native,
+    pub get_closest_vehicle: Native,
+    pub set_vehicle_doors_locked: Native,
+    pub set_vehicle_doors_locked_for_ped: Native,
+    pub set_vehicle_influences_wanted_level: Native,
+    pub set_vehicle_is_stolen: Native,
+    pub set_vehicle_tyres_can_burst: Native,
+    pub set_petrol_level_fraction: Native,
+    pub set_nitrous_level: Native,
+    pub set_vehicle_forward_speed: Native,
+    pub set_ped_can_be_knocked_off_vehicle: Native,
+    pub refill_ammo_in_current_ped_weapon: Native,
+    pub set_stamina_depletion_multiplier: Native,
+    pub set_player_wanted_level: Native,
+    pub set_time_scale: Native,
+    pub get_max_wanted_level: Native,
+    pub set_max_wanted_level: Native,
+    pub set_police_ignore_player: Native,
+    pub set_wanted_suppressed: Native,
+    /// `cheat_spawn_vehicle(model)`: what the title's vehicle cheats call
+    /// (handlers 8, 9 and 11 to 15 of its cheat table, title+0x63B6D10,
+    /// each `mov rcx, key; call`) with a model's key, the low 64 bits of
+    /// MurmurHash3_x64_128 of its lower-case name. It looks the model up
+    /// and makes the vehicle in front of the player; an unknown key does
+    /// nothing. On the update thread, as the cheats run.
+    pub vehicle_spawn: Function,
+    /// The cheat table's handler 2, no arguments: the player's health and
+    /// armour.
+    pub health_cheat: Function,
+}
 
 /// The title's first-person view, which no control of its reaches
 /// (`larp_hle::firstperson`). Seen working in this build on foot and in a
