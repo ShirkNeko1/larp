@@ -124,6 +124,19 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale"]),
         ],
     ),
+    (
+        "look.tab.world",
+        &[
+            ("look.section.weather", &["weather", "weather_frozen"]),
+            ("look.section.clock", &["clock", "clock_paused", "time_scale"]),
+            (
+                "look.section.spawn",
+                &["spawn_cars", "spawn_bikes", "spawn_boats", "spawn_aircraft", "spawn_utility", "spawn_emergency", "spawn_other"],
+            ),
+            ("look.section.vehicle", &["vehicle", "vehicle_invincible", "bulletproof_tyres", "seatbelt"]),
+            ("look.section.player", &["player", "invincible", "no_ragdoll", "infinite_ammo", "infinite_stamina", "wanted", "never_wanted"]),
+        ],
+    ),
 ];
 
 /// The untested options' tabs, by their keys.
@@ -193,7 +206,11 @@ fn tabs(s: &State) -> Vec<Tab> {
                             if k == "*console" {
                                 return Some(Item::Console);
                             }
-                            let o = find(k).filter(|&o| s.opts[o].def.page == Page::Picture)?;
+                            let o = find(k).filter(|&o| match s.opts[o].def.page {
+                                Page::Picture => true,
+                                Page::World => crate::world::enabled(),
+                                Page::Untested => false,
+                            })?;
                             placed[o] = true;
                             Some(Item::Opt(o))
                         })
@@ -256,7 +273,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
 fn set_to(s: &mut State, item: Item, to: usize) {
     match item {
         Item::Opt(o) => {
-            if menu::index(s.opts[o].wanted) != to {
+            if menu::index(s.opts[o].wanted) != to || !s.opts[o].def.target.kept() {
                 menu::change(s, o, menu::pick(to));
             }
         }
@@ -442,6 +459,9 @@ pub(super) fn act_on(s: &mut State, act: u32) {
             Some(&Item::Opt(o)) => match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
                 Some(var) => s.menu.note = Some(larp_core::i18n::format("menu.note.fixed_by_env", &[&var])),
                 None if act & RESET != 0 => menu::change(s, o, None),
+                // An action is not stepped through (each step would act):
+                // its list opens, as with Enter.
+                None if !s.opts[o].def.target.kept() => s.menu.look.choosing = Some(menu::index(s.opts[o].wanted)),
                 None => {
                     let count = s.opts[o].def.choices.len() + 1;
                     let now = menu::index(s.opts[o].wanted);
@@ -1667,7 +1687,12 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         hy += 18.0;
         c.text(geo.x(hx0), geo.y(hy), &v.words.options, help_strong, WHITE);
         hy += 40.0;
-        for (n, (o, current)) in v.options.iter().enumerate() {
+        // A list longer than the room: the part around the one chosen (or
+        // the current one), as many as fit down to the foot.
+        let room = (((960.0 - hy) / 38.0).floor() as usize + 1).max(1);
+        let focus = v.choosing.or_else(|| v.options.iter().position(|(_, current)| *current)).unwrap_or(0);
+        let first = focus.saturating_sub(room / 2).min(v.options.len().saturating_sub(room));
+        for (n, (o, current)) in v.options.iter().enumerate().skip(first) {
             if hy > 960.0 {
                 break;
             }
