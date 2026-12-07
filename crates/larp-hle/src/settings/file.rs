@@ -40,6 +40,7 @@ pub(super) fn section(page: Page) -> &'static str {
     match page {
         Page::Picture => "picture",
         Page::Untested => "untested",
+        Page::World => "world",
     }
 }
 
@@ -192,13 +193,14 @@ pub(super) fn default_text() -> String {
         out.push('\n');
         match page {
             Page::Picture => out.push_str("; Settings whose effect was read in the title's code.\n"),
+            Page::World => {}
             Page::Untested => out.push_str(
                 "; Untested: settings the title reads whose effect on this host is not known. Quality levels:\n\
                  ; low, medium, high, ultra.\n",
             ),
         }
         out.push_str(&format!("[{}]\n", section(page)));
-        for s in SETTINGS.iter().filter(|s| s.page == page) {
+        for s in SETTINGS.iter().filter(|s| s.page == page && s.target.kept()) {
             out.push('\n');
             out.push_str(&format!("; {}. {}\n", s.label, s.about));
             let mut tail = format!("Values: {}. {}", values(s), when(s.when));
@@ -231,6 +233,17 @@ pub(super) fn default_text() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The World page's actions are never written to the file.
+    #[test]
+    fn the_default_file_has_no_world_action() {
+        let text = default_text();
+        for s in SETTINGS.iter().filter(|s| !s.target.kept()) {
+            assert!(!text.contains(&format!("
+{} = ", s.key)), "{} in the default file", s.key);
+        }
+        assert!(SETTINGS.iter().filter(|s| s.page == Page::World).all(|s| !s.target.kept()));
+    }
 
     #[test]
     fn a_byte_order_mark_does_not_hide_the_first_line() {

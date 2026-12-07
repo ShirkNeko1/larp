@@ -84,7 +84,7 @@ fn not_kept(key: &str) -> bool {
 /// What the F10 menu has now, as entries, every excluded key left out.
 pub(super) fn snapshot(s: &State) -> Vec<Entry> {
     let mut out = Vec::new();
-    for o in &s.opts {
+    for o in s.opts.iter().filter(|o| o.def.target.kept()) {
         let text = o.wanted.map_or("default", |i| o.def.choices[i].text);
         out.push(entry(SETTINGS_SECTION, o.def.key, text));
     }
