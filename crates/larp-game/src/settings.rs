@@ -64,6 +64,84 @@ pub enum Target {
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
     OutputSize { width_at: usize, height_at: usize },
+    /// A state of the running game or an action on it, by the title's own
+    /// code (`larp_hle::world`): a state (the weather, the clock, the game's
+    /// speed, a switch that holds while on) is kept in the settings file and
+    /// put back at a start; an action (a spawn, a repair, a heal, a wanted
+    /// level) acts once and is never written ([`World::persists`]). Either is
+    /// taken again when the same choice is picked again.
+    World(World),
+}
+
+/// What a [`Target::World`] option does with its choice (`larp_hle::world`).
+///
+/// A state ([`World::persists`]) is written to the settings file and put back
+/// at a start, a switch held while it is on (a new player or vehicle gets it
+/// again); an action acts once and is never written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum World {
+    /// A weather type from [`WEATHERS`] by index; default the title's own
+    /// (dynamic) weather. A state.
+    Weather,
+    /// The weather kept as it is (on) or let change again. A state.
+    WeatherFrozen,
+    /// A time of day from [`CLOCK_TIMES`], or an hour on or back. An action.
+    Clock,
+    /// The clock stopped (on) or running. A state.
+    ClockPaused,
+    /// A vehicle of `crate::vehicles::VEHICLES` by index, in front of the
+    /// player, by the title's vehicle cheat spawn. An action.
+    Spawn,
+    /// On the player's last vehicle: 0 repair, 1 clean, 2 upright, 3 a
+    /// full tank, 4 full nitro, 5 a push forward. An action.
+    Vehicle,
+    /// The player's last vehicle takes no damage (on) or does. A state.
+    VehicleInvincible,
+    /// The player's last vehicle's tyres never burst (on) or do. A state.
+    BulletproofTyres,
+    /// The player is never knocked off a vehicle (on) or is as the game
+    /// has it. A state.
+    Seatbelt,
+    /// On the player: 0 health and armour (the title's cheat), 1 the
+    /// current weapon's ammunition refilled. An action.
+    Player,
+    /// The player's stamina never runs out (on) or does. A state.
+    InfiniteStamina,
+    /// The player's wanted level: the choice's number, 0 cleared. An action.
+    Wanted,
+    /// The player never gets a wanted level (on) or does as the game has it.
+    /// A state.
+    NeverWanted,
+    /// How fast the game runs: [`TIME_SCALES`] by index; default 1. A state.
+    TimeScale,
+    /// The player invincible (on) or not. A state.
+    Invincible,
+    /// The player never falls over (on) or does. A state.
+    NoRagdoll,
+    /// The player's weapons never reload (on) or do. A state.
+    InfiniteAmmo,
+}
+
+impl World {
+    /// Whether the choice is a state of the game, kept in the settings file
+    /// and put back at a start, rather than an action taken once.
+    pub const fn persists(self) -> bool {
+        match self {
+            World::Weather
+            | World::WeatherFrozen
+            | World::ClockPaused
+            | World::TimeScale
+            | World::VehicleInvincible
+            | World::BulletproofTyres
+            | World::Seatbelt
+            | World::InfiniteStamina
+            | World::NeverWanted
+            | World::Invincible
+            | World::NoRagdoll
+            | World::InfiniteAmmo => true,
+            World::Clock | World::Spawn | World::Vehicle | World::Player | World::Wanted => false,
+        }
+    }
 }
 
 impl Target {
@@ -86,6 +164,21 @@ impl Target {
             Target::NvapiCvv => Some("off"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
+            Target::World(World::Weather) => Some("dynamic"),
+            Target::World(
+                World::WeatherFrozen
+                | World::ClockPaused
+                | World::Invincible
+                | World::NoRagdoll
+                | World::InfiniteAmmo
+                | World::VehicleInvincible
+                | World::BulletproofTyres
+                | World::Seatbelt
+                | World::InfiniteStamina
+                | World::NeverWanted,
+            ) => Some("off"),
+            Target::World(World::TimeScale) => Some("1x"),
+            Target::World(_) => Some("none"),
         }
     }
 
@@ -106,7 +199,17 @@ impl Target {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
+            | Target::World(_)
             | Target::Language => false,
+        }
+    }
+
+    /// Whether its value is kept in the settings file (and the export):
+    /// false for a [`Target::World`] action that only acts in this run.
+    pub const fn kept(self) -> bool {
+        match self {
+            Target::World(what) => what.persists(),
+            _ => true,
         }
     }
 }
@@ -156,6 +259,9 @@ pub enum Page {
     Picture,
     /// Fields the title reads whose effect on this host is not known.
     Untested,
+    /// The game world (`larp_hle::world`): actions on the running game,
+    /// such as its weather, not settings; a page of its own.
+    World,
 }
 
 /// One value offered: its text in the file and the menu, and the number
@@ -209,6 +315,34 @@ impl Setting {
             None
         }
     }
+}
+
+/// The weather types the `weather` option offers, by the names the title
+/// hashes (`larp_hle::world`); a choice's value is its index here.
+pub const WEATHERS: &[&str] = &[
+    "extrasunny", "clear", "clouds", "overcast", "drizzle", "rain", "thunderstorm", "hail", "hurricane", "wind", "fog",
+    "smog", "snow",
+];
+
+/// The times of day the `clock` option offers, as (hour, minute); its two
+/// choices after them put the clock an hour on and an hour back.
+pub const CLOCK_TIMES: &[(i32, i32)] = &[(6, 0), (12, 0), (18, 30), (0, 0)];
+
+/// The game speeds the `time_scale` option offers, after its default of 1.
+pub const TIME_SCALES: &[f32] = &[0.5, 0.25];
+
+const fn world(key: &'static str, label: &'static str, about: &'static str, what: World, choices: &'static [Choice]) -> Setting {
+    Setting { key, page: Page::World, label, about, target: Target::World(what), choices, when: When::Now, env: None }
+}
+
+const fn spawn(key: &'static str, label: &'static str, choices: &'static [Choice]) -> Setting {
+    world(
+        key,
+        label,
+        "Puts the vehicle in front of the player, by the game's own vehicle cheat (the one it made before goes). A model the game does not have does nothing.",
+        World::Spawn,
+        choices,
+    )
 }
 
 const fn field(at: usize, kind: Kind) -> Target {
@@ -478,6 +612,79 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
         env: Some("LARP_FIRST_PERSON"),
     },
+    world(
+        "weather",
+        "Weather",
+        "Sets the game's weather (a 5 s transition); default gives the game its own weather back. Game build 1.0.2.1 only.",
+        World::Weather,
+        &[
+            c("extrasunny", 0.0),
+            c("clear", 1.0),
+            c("clouds", 2.0),
+            c("overcast", 3.0),
+            c("drizzle", 4.0),
+            c("rain", 5.0),
+            c("thunderstorm", 6.0),
+            c("hail", 7.0),
+            c("hurricane", 8.0),
+            c("wind", 9.0),
+            c("fog", 10.0),
+            c("smog", 11.0),
+            c("snow", 12.0),
+        ],
+    ),
+    world("weather_frozen", "Freeze weather", "Keeps the weather as it is now; off lets it change again.", World::WeatherFrozen, SWITCH),
+    world(
+        "clock",
+        "Time of day",
+        "Sets the game's clock, or puts it an hour on or back (pick it again to repeat).",
+        World::Clock,
+        &[c("06:00", 0.0), c("12:00", 1.0), c("18:30", 2.0), c("00:00", 3.0), c("+1 h", 4.0), c("-1 h", 5.0)],
+    ),
+    world("clock_paused", "Stop the clock", "Stops the game's clock; off lets it run again.", World::ClockPaused, SWITCH),
+    world("time_scale", "Game speed", "Slow motion: the whole game at half or a quarter of its speed; default is normal speed.", World::TimeScale, &[c("0.5x", 0.0), c("0.25x", 1.0)]),
+    spawn("spawn_cars", "Spawn: car", crate::vehicles::CARS),
+    spawn("spawn_bikes", "Spawn: motorcycle or bicycle", crate::vehicles::BIKES),
+    spawn("spawn_boats", "Spawn: boat", crate::vehicles::BOATS),
+    spawn("spawn_aircraft", "Spawn: aircraft", crate::vehicles::AIRCRAFT),
+    spawn("spawn_utility", "Spawn: truck, van or utility", crate::vehicles::UTILITY),
+    spawn("spawn_emergency", "Spawn: emergency or military", crate::vehicles::EMERGENCY),
+    spawn("spawn_other", "Spawn: other", crate::vehicles::OTHER),
+    world(
+        "vehicle",
+        "Vehicle",
+        "On the player's vehicle (the last one used): repair, clean, set it upright, fill its tank or nitro, or push it forward. Pick it again to repeat.",
+        World::Vehicle,
+        &[c("repair", 0.0), c("clean", 1.0), c("upright", 2.0), c("fuel", 3.0), c("nitro", 4.0), c("boost", 5.0)],
+    ),
+    world("vehicle_invincible", "Invincible vehicle", "The player's vehicle (the last one used) takes no damage.", World::VehicleInvincible, SWITCH),
+    world("bulletproof_tyres", "Bulletproof tyres", "The tyres of the player's vehicle (the last one used) never burst.", World::BulletproofTyres, SWITCH),
+    world("seatbelt", "Seatbelt", "The player is never thrown off a motorcycle or out of a car.", World::Seatbelt, SWITCH),
+    world(
+        "player",
+        "Player",
+        "Health and armour (the game's own cheat), or the current weapon's ammunition refilled. Pick it again to repeat.",
+        World::Player,
+        &[c("heal", 0.0), c("refill_ammo", 1.0)],
+    ),
+    world("infinite_stamina", "Infinite stamina", "The player never tires running, swimming or cycling.", World::InfiniteStamina, SWITCH),
+    world(
+        "wanted",
+        "Wanted level",
+        "Sets the player's wanted level; 0 clears it. Pick it again to repeat.",
+        World::Wanted,
+        &[c("0", 0.0), c("1", 1.0), c("2", 2.0), c("3", 3.0), c("4", 4.0), c("5", 5.0)],
+    ),
+    world(
+        "never_wanted",
+        "Never wanted",
+        "The player never gets a wanted level and the police leave them be; off gives the game its wanted levels back.",
+        World::NeverWanted,
+        SWITCH,
+    ),
+    world("invincible", "Invincible", "The player takes no damage. Kept while on: a new character (a death, a switch) gets it again.", World::Invincible, SWITCH),
+    world("no_ragdoll", "Never fall over", "The player keeps their feet when hit or bumped.", World::NoRagdoll, SWITCH),
+    world("infinite_ammo", "Infinite ammo", "The player's weapons never need reloading.", World::InfiniteAmmo, SWITCH),
     Setting {
         key: "scaling_mode",
         page: Page::Picture,
@@ -674,6 +881,54 @@ mod when_tests {
         // say "at once" for it.
         let s = SETTINGS.iter().find(|s| s.key == "rt_local_shadows").expect("the option is there");
         assert!(matches!(s.when, When::Start(_)), "{:?}", s.when);
+    }
+}
+
+#[cfg(test)]
+mod world_tests {
+    use super::{SETTINGS, Target};
+
+    /// The World page: what holds while on is kept in the file, what acts
+    /// once is not, and every option of the page is one or the other.
+    #[test]
+    fn the_world_pages_states_are_kept_and_its_actions_are_not() {
+        let kept = |key: &str| {
+            SETTINGS
+                .iter()
+                .find(|s| s.key == key)
+                .unwrap_or_else(|| panic!("{key} is no option"))
+                .target
+                .kept()
+        };
+        for key in [
+            "weather",
+            "weather_frozen",
+            "clock_paused",
+            "time_scale",
+            "vehicle_invincible",
+            "bulletproof_tyres",
+            "seatbelt",
+            "infinite_stamina",
+            "never_wanted",
+            "invincible",
+            "no_ragdoll",
+            "infinite_ammo",
+        ] {
+            assert!(kept(key), "{key} is a state of the game and is kept");
+        }
+        for key in ["clock", "vehicle", "player", "wanted"] {
+            assert!(!kept(key), "{key} is an action and is not kept");
+        }
+        assert_eq!(
+            SETTINGS.iter().filter(|s| s.key.starts_with("spawn_")).count(),
+            7,
+            "seven spawn lists, one a vehicle of"
+        );
+        for s in SETTINGS {
+            if let Target::World(what) = s.target {
+                assert_eq!(s.target.kept(), what.persists(), "{}", s.key);
+            }
+        }
     }
 }
 
