@@ -678,7 +678,7 @@ pub(crate) fn mouse_now() -> MouseNow {
 pub(crate) fn take_notch(up: bool) -> bool {
     let counter = if up { &WHEEL_UP } else { &WHEEL_DOWN };
     counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
         .is_ok()
 }
 
