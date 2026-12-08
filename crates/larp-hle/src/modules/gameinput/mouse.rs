@@ -401,6 +401,13 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         default_text: "none",
     },
     ControlMeta {
+        key: "right_stick_rotate",
+        aliases: &["rightstickrotate"],
+        label: "Rotate the right stick (R icon)",
+        about: "Hold to swing the right stick round by itself, a turn every 2.5 s, for prompts that ask you to slowly rotate the stick (fishing). Unlike the drag it needs no captured mouse.",
+        default_text: "none",
+    },
+    ControlMeta {
         key: "flight_throttle_up",
         aliases: &["flightthrottleup"],
         label: "Aircraft: throttle up / climb",
@@ -554,6 +561,9 @@ struct Bindings {
     /// Held: the mouse places the left / right stick (puzzle drag). None by default.
     left_drag_vks: Vec<u8>,
     right_drag_vks: Vec<u8>,
+    /// Held: the right stick sweeps a full turn by itself ("slowly rotate the
+    /// stick" prompts such as fishing). None by default.
+    rotate_vks: Vec<u8>,
     /// Pilot-seat keys. None by default.
     flight: FlightBinds,
 }
@@ -983,6 +993,7 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
         headlights_vks: optional_keys(&["headlights"]),
         left_drag_vks: optional_keys(&["left_stick_drag"]),
         right_drag_vks: optional_keys(&["right_stick_drag"]),
+        rotate_vks: optional_keys(&["right_stick_rotate", "rightstickrotate"]),
         flight: FlightBinds {
             throttle_up: optional_keys(&["flight_throttle_up", "flightthrottleup"]),
             throttle_down: optional_keys(&["flight_throttle_down", "flightthrottledown"]),
@@ -3159,6 +3170,34 @@ struct DragSticks {
 
 static DRAG: Mutex<DragSticks> = Mutex::new(DragSticks { left: None, right: None });
 
+/// When the rotate key went down (0: up), so each hold starts at the same angle.
+static ROTATE_START_US: AtomicU64 = AtomicU64::new(0);
+/// Seconds one turn of the rotate key's stick takes (the game's own "slowly").
+const ROTATE_SECONDS: f32 = 2.5;
+/// The length the rotating stick keeps: clear of every dead zone, short of the rim.
+const ROTATE_RADIUS: f32 = 0.9;
+
+/// The right stick `secs` into a turn: one full turn every `ROTATE_SECONDS`.
+fn rotate_at(secs: f32) -> (f32, f32) {
+    let angle = secs * std::f32::consts::TAU / ROTATE_SECONDS;
+    (angle.cos() * ROTATE_RADIUS, angle.sin() * ROTATE_RADIUS)
+}
+
+/// The right stick while the rotate key is held: a full turn every
+/// `ROTATE_SECONDS`, from where the key went down, so prompts that ask for a
+/// slowly rotated stick (fishing) need no mouse and no captured cursor.
+fn rotate_stick() -> (f32, f32) {
+    let now = super::now();
+    let start = match ROTATE_START_US.load(Ordering::Relaxed) {
+        0 => {
+            ROTATE_START_US.store(now, Ordering::Relaxed);
+            now
+        }
+        start => start,
+    };
+    rotate_at(now.saturating_sub(start) as f32 / 1_000_000.0)
+}
+
 /// The stick's place after `dx`, `dy` mouse counts: `range` counts make a
 /// full stick, mouse up is stick up (unless `invert_y`), and it stays inside
 /// the unit circle, so circling the mouse turns the stick round its rim.
@@ -3348,8 +3387,16 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let drag_ok = captured && !map_open;
     let left_drag_held = drag_ok && any_bound_vk_held(keys, mb, &cfg.left_drag_vks);
     let right_drag_held = drag_ok && any_bound_vk_held(keys, mb, &cfg.right_drag_vks);
+    // Rotate the right stick (`right_stick_rotate`): held, the stick turns by
+    // itself; it needs neither the mouse nor its capture, so fishing and other
+    // "slowly rotate the stick" prompts work even where the cursor is released.
+    let rotate_held = !cfg.rotate_vks.is_empty() && any_bound_vk_held(keys, mb, &cfg.rotate_vks);
+    if !rotate_held {
+        ROTATE_START_US.store(0, Ordering::Relaxed);
+    }
     // The mouse is on a stick now, not the direct camera.
-    let mouse_on_pad = rs_mouse_held || left_drag_held || right_drag_held || flight_mouse;
+    let mouse_on_pad =
+        rs_mouse_held || left_drag_held || right_drag_held || rotate_held || flight_mouse;
     let was_on_pad = RIGHT_STICK_MOUSE_ACTIVE.swap(mouse_on_pad, Ordering::Relaxed);
     if mouse_on_pad && !was_on_pad {
         crate::mousehook::clear_motion();
@@ -3451,7 +3498,9 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     // With the direct camera (LARP_MOUSE_CAMERA=direct) live, the mouse turns the camera
     // itself (`mousehook`), not the stick; in menus, the map, the weapon wheel, and while
     // holding `right_stick_mouse` (Alt) for minigames it stays here.
-    let (mut rx, mut ry) = if let Some(r) = right_drag {
+    let (mut rx, mut ry) = if rotate_held {
+        rotate_stick()
+    } else if let Some(r) = right_drag {
         r
     } else if left_drag.is_some() {
         (0.0, 0.0)
@@ -3940,6 +3989,7 @@ mod tests {
             headlights_vks: Vec::new(),
             left_drag_vks: Vec::new(),
             right_drag_vks: Vec::new(),
+            rotate_vks: Vec::new(),
             flight: FlightBinds::default(),
         }
     }
@@ -4441,6 +4491,36 @@ mod tests {
         assert_eq!(slot, None);
         let again = advance_drag(&mut slot, true, 0.0, 0.0, 400.0, false);
         assert_eq!(again, Some((0.0, 0.0)), "a new hold starts centered");
+    }
+
+    /// `right_stick_rotate` swings the right stick round by itself, from where the
+    /// key went down, so a "slowly rotate the stick" prompt (fishing) needs neither
+    /// the mouse nor its capture.
+    #[test]
+    fn the_rotate_key_turns_the_right_stick_by_itself() {
+        let (x, y) = rotate_at(0.0);
+        assert!((x.hypot(y) - ROTATE_RADIUS).abs() < 1e-6, "on the rim it turns");
+        // The angle follows the clock: 0.6 s on it is elsewhere on the rim.
+        let (x2, y2) = rotate_at(0.6);
+        assert!((x2 - x).abs() > 0.2 && (y2 - y).abs() > 0.2, "the turn moves on");
+        // A whole turn comes back to where it started.
+        let (x3, y3) = rotate_at(ROTATE_SECONDS);
+        assert!((x3 - x).abs() < 1e-4 && (y3 - y).abs() < 1e-4);
+        // Held, the stick is out on the rim from the first frame; released, the
+        // next hold starts the turn over.
+        ROTATE_START_US.store(0, Ordering::Relaxed);
+        let (rx, ry) = rotate_stick();
+        assert!((rx.hypot(ry) - ROTATE_RADIUS).abs() < 1e-6);
+        ROTATE_START_US.store(0, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn right_stick_rotate_parses_from_controls_ini() {
+        let mut entries = HashMap::new();
+        entries.insert("right_stick_rotate".to_string(), "Y".to_string());
+        assert_eq!(build_bindings(&entries).rotate_vks, vec![b'Y']);
+        entries.insert("right_stick_rotate".to_string(), "Y, MOUSE5".to_string());
+        assert_eq!(build_bindings(&entries).rotate_vks, vec![b'Y', 0x06]);
     }
 
     #[test]
