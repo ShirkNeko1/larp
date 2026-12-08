@@ -40,6 +40,7 @@ pub(super) fn section(page: Page) -> &'static str {
     match page {
         Page::Picture => "picture",
         Page::Untested => "untested",
+        Page::World => "world",
     }
 }
 
@@ -196,20 +197,31 @@ pub(super) fn default_text() -> String {
 ; reported in the log and ignored.
 ",
     );
-    for page in [Page::Picture, Page::Untested] {
+    for page in [Page::Picture, Page::World, Page::Untested] {
         out.push('\n');
         match page {
             Page::Picture => out.push_str("; Settings whose effect was read in the title's code.\n"),
+            Page::World => out.push_str(
+                "; The game world (the F10 World page, with LARP_WORLD_MENU=1): what holds while on and the game's\n\
+                 ; weather, clock and speed, put back at each start. An action (a spawn, a repair, a heal, a wanted\n\
+                 ; level) acts once and is never written here. Game build 1.0.2.1 only.\n",
+            ),
             Page::Untested => out.push_str(
                 "; Untested: settings the title reads whose effect on this host is not known. Quality levels:\n\
                  ; low, medium, high, ultra.\n",
             ),
         }
         out.push_str(&format!("[{}]\n", section(page)));
-        for s in SETTINGS.iter().filter(|s| s.page == page) {
+        for s in SETTINGS.iter().filter(|s| s.page == page && s.target.kept()) {
             out.push('\n');
             out.push_str(&format!("; {}. {}\n", s.label, s.about));
             let mut tail = format!("Values: {}. {}", values(s), when(s.when));
+            if s.page == Page::World {
+                tail.push_str(
+                    " Kept here, and put back at each start; a switch is put on the player again after a death or a\
+                     switch of character, and on their next vehicle.",
+                );
+            }
             if let Some(var) = s.env {
                 tail.push_str(&format!(" {var} wins over it."));
             }
@@ -239,6 +251,34 @@ pub(super) fn default_text() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The World page's one-shot actions are never written to the file; its
+    /// states, kept in it, are (the section is the page's).
+    #[test]
+    fn the_default_file_has_the_world_states_and_no_world_action() {
+        let text = default_text();
+        for s in SETTINGS.iter().filter(|s| s.page == Page::World) {
+            assert_eq!(
+                text.contains(&format!("\n{} = ", s.key)),
+                s.target.kept(),
+                "{}: kept {} / written {}",
+                s.key,
+                s.target.kept(),
+                text.contains(&format!("\n{} = ", s.key))
+            );
+        }
+        assert!(text.contains("\n[world]\n"));
+        assert!(SETTINGS.iter().filter(|s| s.page == Page::World).any(|s| s.target.kept()));
+    }
+
+    /// A key no option keeps is in no section of the default file.
+    #[test]
+    fn a_setting_that_is_not_kept_is_not_in_the_default_file() {
+        let text = default_text();
+        for s in SETTINGS.iter().filter(|s| !s.target.kept()) {
+            assert!(!text.contains(&format!("\n{} = ", s.key)), "{} in the default file", s.key);
+        }
+    }
 
     #[test]
     fn a_byte_order_mark_does_not_hide_the_first_line() {
