@@ -2995,13 +2995,21 @@ fn eval_buttons(
     // Space) acts as Xbox A handbrake instead of its on-foot binding — yielding
     // back to its on-foot binding (Xbox X) in Cinematic Camera so holding Space
     // enables/disables Auto Drive as prompted on screen.
+    //
+    // Only the two controls a lean would otherwise steal are taken: the sprint
+    // on A and the crouch on L3. Every other control keeps a Shift / Ctrl
+    // binding at the wheel, because swallowing them all left the shipped
+    // profiles' Back (Ctrl -> B) dead in a vehicle: the phone, the radio and
+    // every menu opened at the wheel could not be backed out of, while the
+    // prompt still showed Ctrl.
     let lean_key = |vk: u8| matches!(vk, 0x10 | 0x11 | 0xA0..=0xA3);
+    let lean_takes = |vk: u8, bit: u32| driving && lean_key(vk) && matches!(bit, A | LEFT_STICK);
     let handbrake_active = driving && !cinematic && cfg.handbrake_vk != 0;
     let mut buttons = cfg
         .buttons
         .iter()
-        .filter(|&&(vk, _)| {
-            !(driving && lean_key(vk))
+        .filter(|&&(vk, bit)| {
+            !lean_takes(vk, bit)
                 && !(handbrake_active && vk == cfg.handbrake_vk)
                 // Horn / radio keys do that, not their on-foot action, at the wheel.
                 && !(in_vehicle
@@ -4084,6 +4092,27 @@ mod tests {
         apply_driving_overrides(&cfg, &keys, 0, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
         assert_eq!((lt, rt, ly), (0.0, 1.0, 1.0));
         assert_eq!(buttons & A, 0, "Shift lean should suppress on-foot A binding");
+    }
+
+    /// Back is Ctrl in the Classic profile (`reload = CTRL`, so B). Leaning takes
+    /// Shift / Ctrl only from the sprint on A and the crouch on L3; taking it from
+    /// every control left Back dead in a vehicle, so the phone, the radio and every
+    /// menu opened at the wheel could not be backed out of while the prompt still
+    /// showed Ctrl.
+    #[test]
+    fn driving_keeps_back_on_a_ctrl_binding() {
+        let cfg = build_bindings(&preset_entries(Profile::Classic));
+        assert_eq!(eval_buttons(&cfg, &[ks(0x11)], 0, false, false, false), B);
+        assert_eq!(eval_buttons(&cfg, &[ks(0x11)], 0, true, false, false), B);
+        // Right Ctrl is the same key.
+        assert_eq!(eval_buttons(&cfg, &[ks(0xA3)], 0, true, false, false), B);
+        // The lean still runs off Shift, and the sprint on it stays suppressed.
+        let keys = [ks(0x10)];
+        let mut buttons = eval_buttons(&cfg, &keys, 0, true, false, false);
+        let (mut lt, mut rt, mut ly) = (0.0, 0.0, 0.0);
+        apply_driving_overrides(&cfg, &keys, 0, false, false, &mut buttons, &mut lt, &mut rt, &mut ly);
+        assert_eq!(buttons & A, 0, "Shift lean still suppresses the sprint on A");
+        assert_eq!(ly, 1.0, "Shift still leans");
     }
 
     #[test]
