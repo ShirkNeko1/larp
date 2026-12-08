@@ -62,6 +62,8 @@ When a puzzle shows the **R** stick icon, hold **R** or **Mouse5** and move the 
 
 Classic PC uses **Mouse4** for left-stick puzzles. Both drag bindings are editable in F10 or with `left_stick_drag` and `right_stick_drag`. The camera pauses during a drag. `stick_drag_range` (default 400 mouse counts) sets how far you move the mouse to reach the edge of the stick's range.
 
+**Rotate the right stick** (`right_stick_rotate`, unbound by default): hold the key and the right stick sweeps a full turn every 2.5 s by itself, for prompts that ask you to slowly rotate the stick (fishing). Unlike the drag it needs no mouse and no captured cursor, so it also works where the game has let the cursor go. Bind it in F10 → Controls or with `right_stick_rotate = Y` in `controls.ini`.
+
 ### Customizing Keybinds & Sensitivity (`controls.ini`)
 `controls.ini` is **optional** (defaults work automatically without creating it). To customize bindings or sensitivity:
 1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
