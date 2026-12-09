@@ -2145,10 +2145,16 @@ const HOOKS: &[Hooks] = &[Hooks {
         vehicle_spawn: Function { rva: 0x301_1D30, entry: &[0x56, 0x48, 0x81, 0xEC, 0xE0, 0x07, 0x00, 0x00], rip_relative: &[] },
         // push rsi, rdi, rbx; sub rsp, 20h.
         health_cheat: Function { rva: 0x301_19E0, entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20], rip_relative: &[] },
-        // push rsi; sub rsp, 30h; lea rsi, [rsp+2Ch]; mov rcx, rsi.
-        world_clock: Function {
-            rva: 0xA54_D90,
-            entry: &[0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x74, 0x24, 0x2C],
+        // mov rax, gs:[58h]; mov rax, [rax]; mov rdx, [rax+1478h].
+        world_state_id: Function {
+            rva: 0x4F6_1F00,
+            entry: &[0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x00],
+            rip_relative: &[],
+        },
+        // push rsi; sub rsp, 20h; test ecx, ecx; jne.
+        world_state: Function {
+            rva: 0x4F6_1F30,
+            entry: &[0x56, 0x48, 0x83, 0xEC, 0x20, 0x85, 0xC9, 0x75, 0x08, 0x31, 0xC0, 0x48, 0x83, 0xC4, 0x20],
             rip_relative: &[],
         },
     }),
@@ -2244,14 +2250,18 @@ pub struct WorldNatives {
     /// The cheat table's handler 2, no arguments: the player's health and
     /// armour.
     pub health_cheat: Function,
-    /// `world_clock() -> the game's clock object`, null while the world is
-    /// not made (title+0xA54D90: the game state's +0x378, the object its
-    /// clock natives write). Nothing calls it but the World page's check
-    /// that the world is there: the first in-game tick comes before the
-    /// clock is made, and PAUSE_CLOCK called then read it at null
-    /// (title+0x29974E8, `mov al, [rcx+0x123]` with rcx 0: 0xC0000005,
-    /// 2026-12-09).
-    pub world_clock: Function,
+    /// `world_state_id(&mut id)`: the script context's id of the calling
+    /// thread (title+0x4F61F00, title's thread's +1478h), 0 outside one.
+    pub world_state_id: Function,
+    /// `world_state(id) -> the game state`, 0 for an id it has no state for
+    /// (title+0x4F61F30, which takes the natives' lock itself). The title's
+    /// clock natives read the state this way (its own getter title+0xA54D90
+    /// then the state's +0x378), and so does the World page's check that the
+    /// clock is there: called from the update thread outside a script
+    /// context both give 0, as at the first in-game tick, and PAUSE_CLOCK
+    /// called then read the clock at null (title+0x29974E8,
+    /// `mov al, [rcx+0x123]` with rcx 0: 0xC0000005, 2026-12-09).
+    pub world_state: Function,
 }
 
 /// The title's first-person view, which no control of its reaches

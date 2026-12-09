@@ -6,8 +6,11 @@
 //! thread takes the queue at the start of its next in-game tick ([`tick`],
 //! from `apps/larp` `hooks.rs` `ingame_ticking`) and calls the title there,
 //! the thread its scripts and cheats run on. With nothing asked a tick
-//! costs one atomic load. The game's weather, clock and speed, and the
-//! switches that hold while on, are kept in the settings file
+//! costs one atomic load. The asks of the clock wait until its object is
+//! there: it is not at the first in-game tick, and a clock native called
+//! then crashed (2026-12-09), while the weather, the speed and the entities
+//! are asked all the same. The game's weather, clock and speed,
+//! and the switches that hold while on, are kept in the settings file
 //! (`larp_hle::settings`) and put back at a start; a switch is put on the
 //! player, and on their last vehicle, again when either is another one (a
 //! new or other player after a death or a switch of character, another
@@ -56,6 +59,14 @@ enum Ask {
     TimeScale(f32),
 }
 
+impl Ask {
+    /// Whether the ask reads or writes the title's clock object: only there
+    /// once the world is made, and only reachable from a script context.
+    fn needs_clock(self) -> bool {
+        matches!(self, Ask::ClockAt(..) | Ask::ClockShift(..) | Ask::ClockPaused(..))
+    }
+}
+
 /// The game's own most wanted level, kept while "never wanted" holds it
 /// at 0 (-1: not held).
 static MAX_WANTED: AtomicI32 = AtomicI32::new(-1);
@@ -92,6 +103,12 @@ static QUEUE: Mutex<VecDeque<Ask>> = Mutex::new(VecDeque::new());
 /// The queue has something, or a spawn's clean-up is due: the one thing a
 /// tick reads while neither.
 static PENDING: AtomicBool = AtomicBool::new(false);
+/// Ticks the asks of the clock have waited for its object (0: none waiting).
+/// Update thread only.
+static CLOCK_WAITED: AtomicU32 = AtomicU32::new(0);
+/// After this many ticks (about ten seconds at 60) the clock is taken to
+/// never come in this session, and its asks are said so rather than kept.
+const CLOCK_WAIT: u32 = 600;
 /// Ticks until a spawned vehicle's clean-up (0: none due). Read only on the
 /// update thread.
 static CLEAN_IN: AtomicU32 = AtomicU32::new(0);
@@ -150,9 +167,12 @@ struct Found {
     set_wanted_suppressed: usize,
     vehicle_spawn: usize,
     health_cheat: usize,
-    /// The game's clock object (`WorldNatives::world_clock`): 0 while the
-    /// world is not made, and 0 when this build has no such function.
-    world_clock: usize,
+    /// The state lookup the clock natives read the game state by: the
+    /// script context's id (`WorldNatives::world_state_id`, title+0x4F61F00)
+    /// and the state for it (`WorldNatives::world_state`, title+0x4F61F30),
+    /// 0 where this build has neither.
+    world_state_id: usize,
+    world_state: usize,
 }
 
 static FOUND: OnceLock<Found> = OnceLock::new();
@@ -284,7 +304,7 @@ pub unsafe fn install(base: usize, w: &WorldNatives) {
         set_petrol_level_fraction, set_nitrous_level, set_vehicle_forward_speed, set_ped_can_be_knocked_off_vehicle,
         refill_ammo_in_current_ped_weapon, set_stamina_depletion_multiplier, set_player_wanted_level, set_time_scale,
         get_max_wanted_level, set_max_wanted_level, set_police_ignore_player, set_wanted_suppressed;
-        vehicle_spawn, health_cheat, world_clock
+        vehicle_spawn, health_cheat, world_state_id, world_state
     );
     let _ = FOUND.set(found);
 }
@@ -426,25 +446,56 @@ fn entity(r: [u64; 4]) -> Option<[u64; 2]> {
     (r[0] != 0).then_some([r[0], r[1]])
 }
 
-/// Whether the title's world is made yet: its clock object
-/// ([`Found::world_clock`], the game state's +0x378) is there. The first
-/// in-game tick comes before it, and a native called then read the clock at
-/// null (PAUSE_CLOCK at the first tick: title+0x29974E8, `[0+0x123]`,
-/// 0xC0000005).
+/// The game state the title's clock natives read, or 0: the script
+/// context's id ([`Found::world_state_id`]) looked up
+/// ([`Found::world_state`], which takes the natives' lock itself). The id is
+/// per thread and only there while its script context is: called from the
+/// update thread outside one, both the id and the state are 0, and so is the
+/// clock the title's own getter (title+0xA54D90) gives then.
 ///
 /// # Safety
-/// As [`call`]: the image is mapped at the base `install` found the natives
-/// at, and this is the title's update thread.
-unsafe fn world_up(f: &Found) -> bool {
-    if f.world_clock == 0 {
-        // The build's clock is not found here: nothing says the world is not
-        // there, and the page does as it always did.
+/// As [`call`]: the image is mapped at the base `install` found it at, and
+/// this is the title's update thread.
+unsafe fn game_state(f: &Found) -> usize {
+    if f.world_state_id == 0 || f.world_state == 0 {
+        return 0;
+    }
+    let mut id = 0u32;
+    // SAFETY: by the contract; the function writes the context's id to the
+    // cell it is given (0 outside a script context) and touches nothing else.
+    let read_id: unsafe extern "system" fn(*mut u32) = unsafe { std::mem::transmute(f.world_state_id) };
+    unsafe { read_id(&mut id) };
+    if id == 0 {
+        return 0;
+    }
+    // SAFETY: as above; 0 for an id it has no state for.
+    let lookup: unsafe extern "system" fn(u32) -> usize = unsafe { std::mem::transmute(f.world_state) };
+    unsafe { lookup(id) }
+}
+
+/// Whether the title's clock object is there: the game state's +0x378, what
+/// its clock natives write. The first in-game tick comes before it (and
+/// before the state is reachable), and a clock native called then read it at
+/// null: PAUSE_CLOCK at the first tick, title+0x29974E8 `mov al, [rcx+0x123]`
+/// with rcx 0, 0xC0000005.
+///
+/// # Safety
+/// As [`game_state`].
+unsafe fn clock_up(f: &Found) -> bool {
+    if f.world_state_id == 0 || f.world_state == 0 {
+        // The lookup is not found in this build: nothing says the clock is
+        // not there, and the page does as it always did.
         return true;
     }
-    // SAFETY: by the contract; the function takes no arguments and gives the
-    // clock object, or null while the world is not made.
-    let clock: extern "system" fn() -> *mut u8 = unsafe { std::mem::transmute(f.world_clock) };
-    !clock().is_null()
+    let state = unsafe { game_state(f) };
+    if state == 0 {
+        // No script context, or no state yet: a clock native would read the
+        // clock of nothing.
+        return false;
+    }
+    // SAFETY: by the contract, a state the title keeps mapped while its
+    // update thread runs; the clock is made once and never freed.
+    unsafe { (state as *const u8).add(0x378).cast::<usize>().read_unaligned() != 0 }
 }
 
 /// At the start of an in-game tick, on the title's update thread: what was
@@ -456,19 +507,15 @@ pub fn tick() {
     let Some(found) = FOUND.get() else { return };
     // SAFETY: as `run`'s contract: the image is the one `install` found the
     // natives in, and this is the title's update thread.
-    let up = unsafe { world_up(found) };
-    tick_when(found, up);
+    let clock = unsafe { clock_up(found) };
+    tick_when(found, clock);
 }
 
-/// [`tick`], with the world's presence told: `up` is its clock object being
-/// there. Kept apart from the probe to be tested with no image at all.
-fn tick_when(found: &Found, up: bool) {
-    if !up {
-        // The world is not made yet: nothing of it is asked, and every ask
-        // and every look waits for the next tick (`PENDING` stays, and `tick`
-        // comes back to it while it does).
-        return;
-    }
+/// [`tick`], with the title's clock told: `clock` is its object being there.
+/// Kept apart from the probe to be tested with no image at all. Only the asks
+/// that read or write the clock wait for it: the weather, the speed and the
+/// entities are there before it and are asked at once.
+fn tick_when(found: &Found, clock: bool) {
     let clean_in = CLEAN_IN.load(Ordering::Relaxed);
     if clean_in > 0 {
         CLEAN_IN.store(clean_in - 1, Ordering::Relaxed);
@@ -490,13 +537,35 @@ fn tick_when(found: &Found, up: bool) {
     }
     // Never waits for the menu's thread: a queue it holds now is taken next tick.
     let Ok(mut queue) = QUEUE.try_lock() else { return };
-    let asks: Vec<Ask> = queue.drain(..).collect();
-    PENDING.store(CLEAN_IN.load(Ordering::Relaxed) > 0, Ordering::Release);
+    // The asks of the clock wait for its object, and run on the tick it is
+    // there; what needs no clock is asked at once, as the first in-game tick
+    // comes before the clock is made.
+    let waited = CLOCK_WAITED.load(Ordering::Relaxed);
+    let mut asks = Vec::new();
+    let mut held = VecDeque::new();
+    while let Some(ask) = queue.pop_front() {
+        if !ask.needs_clock() || clock {
+            asks.push(ask);
+        } else if waited >= CLOCK_WAIT {
+            // A clock that is not there after this long is taken to never
+            // come in this session: said so once, not looked for every tick.
+            tracing::info!("world: {ask:?} not done: the world's clock is not there");
+        } else {
+            held.push_back(ask);
+        }
+    }
+    let holding = !held.is_empty();
+    // The asks that wait go back in front, in their order.
+    for ask in held.into_iter().rev() {
+        queue.push_front(ask);
+    }
+    CLOCK_WAITED.store(if holding { waited.saturating_add(1) } else { 0 }, Ordering::Relaxed);
+    PENDING.store(CLEAN_IN.load(Ordering::Relaxed) > 0 || !queue.is_empty(), Ordering::Release);
     drop(queue);
     for ask in asks {
         // SAFETY: the handlers `install` found, on the update thread, with
         // the arguments each takes (`larp_game::hooks::WorldNatives`).
-        match unsafe { run(found, ask) } {
+        match unsafe { run(found, ask, clock) } {
             Ok(what) => tracing::info!("world: {what}"),
             Err(why) => tracing::info!("world: {ask:?} not done: {why}"),
         }
@@ -698,8 +767,13 @@ fn switch_names(bits: u32) -> String {
 ///
 /// # Safety
 /// As [`call`], with the handlers of `f`.
-unsafe fn run(f: &Found, ask: Ask) -> Result<String, &'static str> {
+unsafe fn run(f: &Found, ask: Ask, clock: bool) -> Result<String, &'static str> {
     const TRUE: u64 = 1;
+    if ask.needs_clock() && !clock {
+        // The clock natives read it at null and crash (PAUSE_CLOCK,
+        // title+0x29974E8 `mov al, [rcx+0x123]`).
+        return Err("the world's clock is not there");
+    }
     // SAFETY: as this function's contract; both take no arguments.
     let ped = || entity(unsafe { call(f.player_ped_id, &[]) }).ok_or("no player");
     let vehicle = || entity(unsafe { call(f.get_players_last_vehicle, &[]) }).ok_or("no vehicle of the player's");
@@ -979,12 +1053,12 @@ mod tests {
         assert_eq!(switch_names(PED_KEEPS | VEHICLE_KEEPS), "invincible, never fall over, infinite ammo, infinite stamina, seatbelt, never wanted, invincible vehicle, bulletproof tyres");
     }
 
-    /// No native of the title is asked while the world is not made (the
-    /// first in-game tick comes before its clock object: PAUSE_CLOCK read it
-    /// at null, `[0+0x123]`, 0xC0000005); the ask waits for a tick where it
-    /// is there, and runs then.
+    /// Only the asks of the clock wait for it: the first in-game tick comes
+    /// before its object is made, and PAUSE_CLOCK called then read it at null
+    /// (`[0+0x123]`, 0xC0000005). The weather and the entities are asked then
+    /// all the same.
     #[test]
-    fn nothing_is_asked_before_the_world_is_made() {
+    fn only_the_clock_waits_for_the_world() {
         use std::sync::atomic::AtomicUsize;
 
         static ASKED: AtomicUsize = AtomicUsize::new(0);
@@ -995,18 +1069,22 @@ mod tests {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         QUEUE.lock().unwrap_or_else(|e| e.into_inner()).clear();
         KEPT.store(0, Ordering::Relaxed);
+        CLOCK_WAITED.store(0, Ordering::Relaxed);
         ASKED.store(0, Ordering::Relaxed);
         from_menu(World::ClockPaused, Some(1.0));
+        from_menu(World::WeatherFrozen, Some(1.0));
         let counting: extern "system" fn(*mut Context) = counting;
-        let found = Found { pause_clock: counting as usize, ..Default::default() };
+        let found = Found { pause_clock: counting as usize, set_weather_type_frozen: counting as usize, ..Default::default() };
         tick_when(&found, false);
-        assert_eq!(ASKED.load(Ordering::Relaxed), 0, "no native runs before the world is made");
-        assert!(PENDING.load(Ordering::Relaxed), "the ask waits for a later tick");
-        assert_eq!(QUEUE.lock().unwrap_or_else(|e| e.into_inner()).len(), 1, "the ask is still queued");
+        assert_eq!(ASKED.load(Ordering::Relaxed), 1, "only the weather is asked before the clock is made");
+        assert_eq!(QUEUE.lock().unwrap_or_else(|e| e.into_inner()).len(), 1, "the clock's ask waits");
+        assert!(PENDING.load(Ordering::Relaxed), "and is looked at again");
         tick_when(&found, true);
-        assert_eq!(ASKED.load(Ordering::Relaxed), 1, "the ask runs once the world is there");
+        assert_eq!(ASKED.load(Ordering::Relaxed), 2, "the clock's ask runs once it is there");
         assert!(QUEUE.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
+        assert!(!PENDING.load(Ordering::Relaxed), "nothing is left to look at");
         KEPT.store(0, Ordering::Relaxed);
+        CLOCK_WAITED.store(0, Ordering::Relaxed);
         PENDING.store(false, Ordering::Relaxed);
     }
 }
