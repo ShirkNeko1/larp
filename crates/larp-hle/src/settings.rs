@@ -373,6 +373,9 @@ fn env_values(s: &Setting) -> String {
         Target::FirstPerson => format!("{}, or 0 or 1", names()),
         Target::NvapiCvv => "on, off, 1, 0, true, false, yes, no".to_owned(),
         Target::Language => format!("auto, system, {}", names()),
+        // A World option is the menu's own: `world` gives it no variable
+        // (`env: None`), and a start option takes it by its choice's name.
+        Target::World(_) => names(),
     }
 }
 
@@ -1551,6 +1554,18 @@ mod tests {
             own_env(by_key("language"), "auto"),
             Some(("auto".to_owned(), -1.0))
         );
+    }
+
+    /// A World option is the menu's own (`world`'s `env: None`): no
+    /// variable fixes it, so [`env_values`]' arm for it is only the match's.
+    #[test]
+    fn world_options_take_no_variable() {
+        let mut found = 0;
+        for def in SETTINGS.iter().filter(|s| matches!(s.target, Target::World(_))) {
+            assert!(def.env.is_none(), "{}: takes a variable", def.key);
+            found += 1;
+        }
+        assert!(found > 0, "no World option in the table");
     }
 
     fn opt_with_title(key: &str, title: f64) -> Opt {
